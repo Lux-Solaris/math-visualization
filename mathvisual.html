@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>高等数学动态可视化系统</title>
+    <link href="https://cdn.bootcdn.net/ajax/libs/twitter-bootstrap/5.3.0/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.bootcdn.net/ajax/libs/plotly.js/2.20.0/plotly.min.js"></script>
+    <script src="https://cdn.bootcdn.net/ajax/libs/KaTeX/0.16.8/katex.min.js"></script>
+    <link rel="stylesheet" href="https://cdn.bootcdn.net/ajax/libs/KaTeX/0.16.8/katex.min.css">
+    <style>
+        body { background: #f8f9fa; }
+        #canvas { width: 100%; height: 550px; background: #fff; border-radius: 10px; box-shadow: 0 0 10px rgba(0,0,0,0.1); }
+        .card { border-radius: 10px; overflow: hidden; }
+        .title { font-weight: bold; color: #0d6efd; }
+        .btn { user-select: none; } /* 禁止按钮文字选中，提升体验 */
+    </style>
+</head>
+<body>
+
+<div class="container py-4">
+    <h2 class="text-center mb-4 title">高等数学动态可视化系统</h2>
+    <div class="row g-4">
+        <div class="col-md-3">
+            <div class="card p-3">
+                <h5 class="mb-3">模块选择</h5>
+                <select id="moduleSelect" class="form-select mb-3">
+                    <option value="limit_continuous">函数、极限与连续</option>
+                    <option value="unary_diff">一元函数微分</option>
+                    <option value="unary_integral">一元函数积分</option>
+                    <option value="vector_geometry">向量代数与空间解析几何</option>
+                    <option value="multi_diff">多元函数微分</option>
+                    <option value="multi_integral">多元函数积分</option>
+                    <option value="series">无穷级数</option>
+                    <option value="ode">常微分方程</option>
+                </select>
+
+                <h5 class="mb-3">知识点选择</h5>
+                <select id="demoSelect" class="form-select mb-3"></select>
+
+                <h5 class="mb-2">动画控制</h5>
+                <button id="startBtn" class="btn btn-primary w-100 mb-2">播放</button>
+                <button id="stopBtn" class="btn btn-secondary w-100 mb-2">暂停</button>
+                <button id="resetBtn" class="btn btn-danger w-100">重置</button>
+
+                <hr>
+                <h5>核心公式</h5>
+                <div id="formulaBox" class="py-2"></div>
+            </div>
+        </div>
+        <div class="col-md-9">
+            <div id="canvas"></div>
+            <div class="card mt-3 p-3">
+                <h5>概念讲解</h5>
+                <p id="textInfo">请选择知识点查看详细讲解</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // 全局变量（简化并优化作用域）
+    let animationInterval = null;
+    let animationParam = 0.0;
+    let currentModule = "limit_continuous";
+    let currentDemo = "limit_sinx";
+
+    // 模块-知识点映射
+    const demos = {
+        limit_continuous: [
+            { id: "limit_sinx", name: "重要极限 sinx/x", formula: "\\lim\\limits_{x \\to 0}\\dfrac{\\sin x}{x}=1" },
+            { id: "continuous_point", name: "函数在一点连续", formula: "\\lim\\limits_{x \\to x_0}f(x)=f(x_0)" },
+            { id: "intermediate_value", name: "介值定理", formula: "若f(a)\\cdot f(b)<0,则\\exists c\\in(a,b),f(c)=0" }
+        ],
+        unary_diff: [
+            { id: "deriv_geo", name: "导数几何意义", formula: "f'(x_0)=\\lim\\limits_{\\Delta x \\to 0}\\dfrac{\\Delta y}{\\Delta x}" },
+            { id: "taylor_exp", name: "泰勒展开逼近", formula: "f(x)=\\sum_{n=0}^\\infty\\dfrac{f^{(n)}(x_0)}{n!}(x-x_0)^n" },
+            { id: "lhopital", name: "洛必达法则", formula: "\\lim\\dfrac{f(x)}{g(x)}=\\lim\\dfrac{f'(x)}{g'(x)}" }
+        ],
+        unary_integral: [
+            { id: "riemann_sum", name: "定积分黎曼和", formula: "\\int_a^b f(x)dx=\\lim\\limits_{n \\to \\infty}\\sum_{i=1}^n f(\\xi_i)\\Delta x" },
+            { id: "fundamental_theorem", name: "微积分基本定理", formula: "\\dfrac{d}{dx}\\int_a^x f(t)dt=f(x)" },
+            { id: "substitution", name: "换元积分法", formula: "\\int f(\\varphi(x))\\varphi'(x)dx=\\int f(u)du" }
+        ],
+        vector_geometry: [
+            { id: "vector_add", name: "向量加法", formula: "\\vec{a}+\\vec{b}=(a_x+b_x,a_y+b_y,a_z+b_z)" },
+            { id: "cross_product", name: "叉乘与法向量", formula: "\\vec{a}\\times\\vec{b}=|\\vec{a}||\\vec{b}|\\sin\\theta\\,\\vec{n}" },
+            { id: "plane_equation", name: "平面方程", formula: "A(x-x_0)+B(y-y_0)+C(z-z_0)=0" }
+        ],
+        multi_diff: [
+            { id: "partial_deriv", name: "偏导数几何意义", formula: "f_x(x_0,y_0)=\\lim\\limits_{\\Delta x \\to 0}\\dfrac{f(x_0+\\Delta x,y_0)-f(x_0,y_0)}{\\Delta x}" },
+            { id: "tangent_plane", name: "切平面逼近", formula: "z=f(x_0,y_0)+f_x(x_0,y_0)(x-x_0)+f_y(x_0,y_0)(y-y_0)" },
+            { id: "directional_deriv", name: "方向导数", formula: "\\frac{\\partial f}{\\partial \\vec{l}}=\\nabla f\\cdot\\vec{l}^0" }
+        ],
+        multi_integral: [
+            { id: "double_integral", name: "二重积分（矩形逼近）", formula: "\\iint_D f(x,y)d\\sigma=\\lim\\sum f(\\xi_i,\\eta_i)\\Delta\\sigma_i" },
+            { id: "triple_integral", name: "三重积分（体积元）", formula: "\\iiint_\\Omega f(x,y,z)dV" },
+            { id: "line_integral", name: "曲线积分", formula: "\\int_L Pdx+Qdy" }
+        ],
+        series: [
+            { id: "taylor_series", name: "泰勒级数逼近", formula: "e^x=\\sum_{n=0}^\\infty\\dfrac{x^n}{n!}" },
+            { id: "fourier_series", name: "傅里叶级数展开", formula: "f(x)=\\dfrac{a_0}{2}+\\sum_{n=1}^\\infty(a_n\\cos nx+b_n\\sin nx)" },
+            { id: "convergence", name: "级数收敛性", formula: "\\sum_{n=1}^\\infty\\dfrac{1}{n^p} \\text{ 当 }p>1\\text{ 时收敛}" }
+        ],
+        ode: [
+            { id: "separable", name: "可分离变量方程", formula: "y'=f(x)g(y)" },
+            { id: "linear_ode", name: "一阶线性微分方程", formula: "y'+P(x)y=Q(x)" },
+            { id: "harmonic_oscillator", name: "简谐振动（二阶常系数齐次）", formula: "y''+\\omega^2 y=0" }
+        ]
+    };
+
+    // 初始化
+    document.addEventListener('DOMContentLoaded', function() {
+        populateDemoSelect();
+        renderCurrentDemo(); // 仅渲染，不停止动画
+        bindEvents();
+    });
+
+    // 填充知识点下拉框
+    function populateDemoSelect() {
+        const select = document.getElementById("demoSelect");
+        select.innerHTML = "";
+        demos[currentModule].forEach(d => {
+            const opt = document.createElement("option");
+            opt.value = d.id;
+            opt.textContent = d.name;
+            select.appendChild(opt);
+        });
+    }
+
+    // 绑定事件
+    function bindEvents() {
+        // 模块选择
+        document.getElementById("moduleSelect").addEventListener('change', function() {
+            currentModule = this.value;
+            populateDemoSelect();
+            currentDemo = document.getElementById("demoSelect").value;
+            renderCurrentDemo();
+        });
+
+        // 知识点选择
+        document.getElementById("demoSelect").addEventListener('change', function() {
+            currentDemo = this.value;
+            renderCurrentDemo();
+        });
+
+        // 动画控制
+        document.getElementById("startBtn").addEventListener('click', startAnimation);
+        document.getElementById("stopBtn").addEventListener('click', stopAnimation);
+        document.getElementById("resetBtn").addEventListener('click', resetAnimation);
+    }
+
+    // 渲染当前选中的知识点（核心修复：移除stop()）
+    function renderCurrentDemo() {
+        const demoInfo = demos[currentModule].find(d => d.id === currentDemo);
+        setFormula(demoInfo.formula);
+        
+        // 根据当前知识点渲染图形
+        switch (currentDemo) {
+            case "limit_sinx": showLimitSinx(animationParam); setText("当x→0时，sinx与x是等价无穷小，比值趋近于1，是高数中最基础的重要极限。"); break;
+            case "continuous_point": showContinuousPoint(animationParam); setText("函数在一点连续，要求左极限、右极限、函数值三者相等，缺一不可。"); break;
+            case "intermediate_value": showIntermediateValue(animationParam); setText("介值定理：若函数在闭区间连续，且端点值异号，则区间内必有一点使函数值为0，是方程实根存在的理论基础。"); break;
+            case "deriv_geo": showDerivGeo(animationParam); setText("导数的几何意义是切线斜率，当Δx→0时，割线斜率无限逼近切线斜率。"); break;
+            case "taylor_exp": showTaylorExp(animationParam); setText("泰勒展开用多项式逼近函数，阶数越高，逼近范围越广、精度越高。"); break;
+            case "lhopital": showLhopital(animationParam); setText("洛必达法则通过对分子分母分别求导，来求解0/0或∞/∞型的极限。"); break;
+            case "riemann_sum": showRiemannSum(animationParam); setText("定积分是黎曼和的极限，通过无限细分区间，用矩形面积和逼近曲线下的面积。"); break;
+            case "fundamental_theorem": showFundamentalTheorem(animationParam); setText("微积分基本定理揭示了微分与积分的互逆关系，是连接两者的桥梁。"); break;
+            case "substitution": showSubstitution(animationParam); setText("换元积分法通过变量代换，将复杂积分转化为易于求解的形式。"); break;
+            case "vector_add": showVectorAdd(animationParam); setText("向量加法遵循平行四边形法则，是空间解析几何的基础运算。"); break;
+            case "cross_product": showCrossProduct(animationParam); setText("叉乘的结果是一个同时垂直于两个向量的法向量，其模长等于两向量构成的平行四边形面积。"); break;
+            case "plane_equation": showPlaneEquation(animationParam); setText("平面方程由一个点和法向量唯一确定，法向量决定了平面的方向。"); break;
+            case "partial_deriv": showPartialDeriv(animationParam); setText("偏导数是多元函数在某一方向上的变化率，几何上是曲线在该方向上的切线斜率。"); break;
+            case "tangent_plane": showTangentPlane(animationParam); setText("切平面是曲面在某点的最佳线性近似，由该点的偏导数决定。"); break;
+            case "directional_deriv": showDirectionalDeriv(animationParam); setText("方向导数是函数在任意方向上的变化率，其最大值出现在梯度方向。"); break;
+            case "double_integral": showDoubleIntegral(animationParam); setText("二重积分是将平面区域无限细分，用小矩形面积和逼近曲顶柱体的体积。"); break;
+            case "triple_integral": showTripleIntegral(animationParam); setText("三重积分是将空间区域无限细分，用小立方体体积和逼近空间物体的质量或体积。"); break;
+            case "line_integral": showLineIntegral(animationParam); setText("曲线积分是对曲线上的函数进行积分，可用于计算变力沿曲线做功等问题。"); break;
+            case "taylor_series": showTaylorSeries(animationParam); setText("泰勒级数用无穷多项式表示函数，是分析函数局部性质的有力工具。"); break;
+            case "fourier_series": showFourierSeries(animationParam); setText("傅里叶级数用三角函数的线性组合逼近周期函数，是信号处理的核心理论。"); break;
+            case "convergence": showConvergence(animationParam); setText("级数的收敛性取决于通项趋于0的速度，p级数是判断收敛性的重要参考。"); break;
+            case "separable": showSeparableODE(animationParam); setText("可分离变量方程通过分离变量并积分求解，是最基础的常微分方程类型。"); break;
+            case "linear_ode": showLinearODE(animationParam); setText("一阶线性微分方程可通过积分因子法求解，在物理和工程中应用广泛。"); break;
+            case "harmonic_oscillator": showHarmonicOscillator(animationParam); setText("简谐振动由二阶常系数齐次线性微分方程描述，解为正弦或余弦函数。"); break;
+        }
+    }
+
+    // 设置公式
+    function setFormula(str) {
+        katex.render(str, document.getElementById("formulaBox"), { throwOnError: false });
+    }
+
+    // 设置讲解文本
+    function setText(str) {
+        document.getElementById("textInfo").innerHTML = str;
+    }
+
+    // 启动动画（核心修复：仅更新参数+重绘，不调用switchDemo）
+    function startAnimation() {
+        if (animationInterval) return; // 防止重复启动
+        document.getElementById("startBtn").innerText = "播放中";
+        
+        animationInterval = setInterval(() => {
+            // 平滑更新参数，循环范围0~1
+            animationParam += 0.01;
+            if (animationParam > 1.0) {
+                animationParam = 0.0;
+            }
+            // 直接重绘当前知识点，不触发stop()
+            renderCurrentDemo();
+        }, 30);
+    }
+
+    // 停止动画
+    function stopAnimation() {
+        if (animationInterval) {
+            clearInterval(animationInterval);
+            animationInterval = null;
+            document.getElementById("startBtn").innerText = "播放";
+        }
+    }
+
+    // 重置动画
+    function resetAnimation() {
+        stopAnimation();
+        animationParam = 0.0;
+        renderCurrentDemo();
+    }
+
+    // 阶乘辅助函数
+    function factorial(n) {
+        if (n === 0 || n === 1) return 1;
+        let result = 1;
+        for (let i = 2; i <= n; i++) {
+            result *= i;
+        }
+        return result;
+    }
+
+    // ========== 各知识点可视化实现 ==========
+    function showLimitSinx(p) {
+        const range = 6 * (1 - p); // p从0→1，range从6→0（聚焦原点）
+        let x = [], y = [];
+        for (let i = -range; i <= range; i += 0.01) {
+            x.push(i);
+            y.push(i === 0 ? 1 : Math.sin(i) / i);
+        }
+        const trace = [
+            { x, y, line: { color: "#0d6efd", width: 2 }, name: "sinx/x" },
+            { x: [0], y: [1], mode: "markers", marker: { size: 12, color: "red" }, name: "极限点(0,1)" }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: `重要极限 lim(x→0) sinx/x = 1 (x范围: ±${range.toFixed(2)})`,
+            xaxis: { title: "x", range: [-6, 6] }, yaxis: { title: "sinx/x", range: [0, 1.2] },
+            margin: { t: 50, b: 40, l: 40, r: 20 }
+        });
+    }
+
+    function showContinuousPoint(p) {
+        const x0 = 1;
+        const eps = 0.8 * (1 - p); // p从0→1，eps从0.8→0（邻域缩小）
+        let x = [], y = [];
+        for (let i = 0; i <= 2; i += 0.01) {
+            x.push(i);
+            y.push(i < x0 ? i : (i === x0 ? 1 : i));
+        }
+        const trace = [
+            { x, y, line: { color: "#28a745", width: 2 }, name: "f(x)" },
+            { x: [x0 - eps, x0 + eps], y: [1 - eps, 1 + eps], mode: "lines", line: { dash: "dot", color: "red", width: 2 }, name: "ε邻域" },
+            { x: [x0], y: [1], mode: "markers", marker: { size: 12, color: "blue" }, name: "连续点x=1" }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: `函数在x=1处连续 (ε=${eps.toFixed(2)})`,
+            xaxis: { title: "x", range: [0, 2] }, yaxis: { title: "f(x)", range: [0, 2] },
+            margin: { t: 50, b: 40, l: 40, r: 20 }
+        });
+    }
+
+    function showIntermediateValue(p) {
+        const a = 0, b = 3;
+        const c = 1.414 + p * 0.8; // 零点从√2向右侧移动
+        let x = [], y = [];
+        for (let i = a; i <= b; i += 0.01) {
+            x.push(i);
+            y.push(i * i - 2);
+        }
+        const trace = [
+            { x, y, line: { color: "#17a2b8", width: 2 }, name: "f(x)=x²-2" },
+            { x: [a, b], y: [a * a - 2, b * b - 2], mode: "markers", marker: { size: 12, color: ["red", "green"] }, name: "端点" },
+            { x: [c], y: [0], mode: "markers", marker: { size: 12, color: "orange" }, name: `零点x≈${c.toFixed(2)}` }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: "介值定理：f(a)·f(b)<0 ⇒ 存在零点",
+            xaxis: { title: "x", range: [0, 3] }, yaxis: { title: "f(x)", range: [-2, 7] },
+            margin: { t: 50, b: 40, l: 40, r: 20 }
+        });
+    }
+
+    function showDerivGeo(p) {
+        const x0 = 1;
+        const dx = 3 * (1 - p); // p从0→1，Δx从3→0（割线逼近切线）
+        const x1 = x0 - dx, x2 = x0 + dx;
+        let x = [], y = [];
+        for (let i = -2; i <= 3; i += 0.01) {
+            x.push(i);
+            y.push(i * i);
+        }
+        const k_sec = ((x0 + dx) ** 2 - (x0 - dx) ** 2) / (2 * dx);
+        const secY = [(x0 - dx) ** 2, (x0 + dx) ** 2];
+        const secX = [x0 - dx, x0 + dx];
+        const k_tan = 2 * x0;
+        const tanX = [-2, 3];
+        const tanY = tanX.map(x => k_tan * (x - x0) + x0 * x0);
+        const trace = [
+            { x, y, line: { color: "red", width: 2 }, name: "y=x²" },
+            { x: secX, y: secY, line: { color: "orange", dash: "dash", width: 2 }, name: `割线(斜率=${k_sec.toFixed(2)})` },
+            { x: tanX, y: tanY, line: { color: "green", width: 2 }, name: "切线(斜率=2)" },
+            { x: [x0], y: [x0 * x0], mode: "markers", marker: { size: 12, color: "blue" }, name: "x=1处" }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: `导数几何意义 y=x² (Δx=${dx.toFixed(2)})`,
+            xaxis: { title: "x", range: [-2, 3] }, yaxis: { title: "y", range: [0, 9] },
+            margin: { t: 50, b: 40, l: 40, r: 20 }
+        });
+    }
+
+    function showTaylorExp(p) {
+        const n = Math.floor(15 * p); // p从0→1，阶数从0→15
+        let x = [], y_exp = [], y_taylor = [];
+        for (let i = -3; i <= 3; i += 0.01) {
+            x.push(i);
+            y_exp.push(Math.exp(i));
+            let t = 1;
+            for (let k = 1; k <= n; k++) {
+                t += i ** k / factorial(k);
+            }
+            y_taylor.push(t);
+        }
+        const trace = [
+            { x, y: y_exp, line: { color: "red", width: 2 }, name: "e^x" },
+            { x, y: y_taylor, line: { color: "blue", dash: "dash", width: 2 }, name: `泰勒展开(阶数=${n})` }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: `e^x 的泰勒展开逼近 (阶数=${n})`,
+            xaxis: { title: "x", range: [-3, 3] }, yaxis: { title: "y", range: [0, 20] },
+            margin: { t: 50, b: 40, l: 40, r: 20 }
+        });
+    }
+
+    function showLhopital(p) {
+        const x = 0.05 + p * 0.95; // x从0.05→1.0
+        const f = x - Math.sin(x);
+        const g = x ** 3;
+        const f_prime = 1 - Math.cos(x);
+        const g_prime = 3 * x ** 2;
+        const f_double = Math.sin(x);
+        const g_double = 6 * x;
+        const trace = [
+            { x: [0, x], y: [0, f], line: { color: "red", width: 2 }, name: "f(x)=x-sinx" },
+            { x: [0, x], y: [0, g], line: { color: "blue", width: 2 }, name: "g(x)=x³" },
+            { x: [x], y: [f_prime / g_prime], mode: "markers", marker: { size: 12, color: "green" }, name: `f'/g'≈${(f_prime / g_prime).toFixed(3)}` },
+            { x: [x], y: [f_double / g_double], mode: "markers", marker: { size: 10, color: "purple" }, name: `f''/g''≈${(f_double / g_double).toFixed(3)}` }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: `洛必达法则：lim(x→0) (x-sinx)/x³ = 1/6`,
+            xaxis: { title: "x", range: [0, 1] }, yaxis: { title: "y", range: [0, 1] },
+            margin: { t: 50, b: 40, l: 40, r: 20 }
+        });
+    }
+
+    function showRiemannSum(p) {
+        const n = Math.floor(5 + 150 * p); // 矩形数从5→155
+        const a = 0, b = 2;
+        const dx = (b - a) / n;
+        let x = [], y = [];
+        for (let i = a; i <= b; i += 0.01) {
+            x.push(i);
+            y.push(i * i);
+        }
+        let rectX = [], rectY = [];
+        for (let i = 0; i < n; i++) {
+            const xi = a + i * dx;
+            rectX.push(xi, xi, xi + dx, xi + dx, xi);
+            rectY.push(0, xi * xi, xi * xi, 0, 0);
+        }
+        const trace = [
+            { x, y, line: { color: "green", width: 2 }, name: "y=x²" },
+            { x: rectX, y: rectY, fill: "toself", line: { color: "orange" }, name: `黎曼和(n=${n})`, opacity: 0.6 }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: `定积分∫₀²x²dx (矩形数: ${n})`,
+            xaxis: { title: "x", range: [0, 2] }, yaxis: { title: "y", range: [0, 4] },
+            margin: { t: 50, b: 40, l: 40, r: 20 }
+        });
+    }
+
+    function showFundamentalTheorem(p) {
+        const x = p * 3; // x从0→3
+        let x_vals = [], y_vals = [], area_vals = [];
+        for (let i = 0; i <= x; i += 0.01) {
+            x_vals.push(i);
+            y_vals.push(i * i);
+            area_vals.push(i ** 3 / 3);
+        }
+        const trace = [
+            { x: x_vals, y: y_vals, line: { color: "green", width: 2 }, name: "f(x)=x²" },
+            { x: x_vals, y: area_vals, line: { color: "blue", width: 2 }, name: "F(x)=∫₀ˣt²dt=x³/3" },
+            { x: [x], y: [x * x], mode: "markers", marker: { size: 12, color: "red" }, name: `f(x)=${(x * x).toFixed(2)}` },
+            { x: [x], y: [x ** 3 / 3], mode: "markers", marker: { size: 12, color: "orange" }, name: `F'(x)=${(x ** 2).toFixed(2)}` }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: `微积分基本定理：F'(x)=f(x)`,
+            xaxis: { title: "x", range: [0, 3] }, yaxis: { title: "y", range: [0, 9] },
+            margin: { t: 50, b: 40, l: 40, r: 20 }
+        });
+    }
+
+    function showSubstitution(p) {
+        const u = p * 3; // u从0→3
+        let x = [], y_original = [], y_substituted = [];
+        for (let i = 0; i <= 3; i += 0.01) {
+            x.push(i);
+            y_original.push(2 * i * Math.sin(i * i));
+            y_substituted.push(-Math.cos(i * i));
+        }
+        const trace = [
+            { x, y: y_original, line: { color: "red", width: 2 }, name: "2x·sin(x²)" },
+            { x, y: y_substituted, line: { color: "blue", dash: "dash", width: 2 }, name: "-cos(x²) (原函数)" },
+            { x: [u], y: [2 * u * Math.sin(u * u)], mode: "markers", marker: { size: 12, color: "green" }, name: `被积函数值` },
+            { x: [u], y: [-Math.cos(u * u)], mode: "markers", marker: { size: 12, color: "orange" }, name: `原函数值` }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: "换元积分法：∫2x·sin(x²)dx = -cos(x²) + C",
+            xaxis: { title: "x", range: [0, 3] }, yaxis: { title: "y", range: [-5, 5] },
+            margin: { t: 50, b: 40, l: 40, r: 20 }
+        });
+    }
+
+    function showVectorAdd(p) {
+        const angle = p * 2 * Math.PI; // 角度从0→2π
+        const a = { x: 2, y: 0, z: 0 };
+        const b = { x: 2 * Math.cos(angle), y: 2 * Math.sin(angle), z: 0 };
+        const c = { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z };
+        const trace = [
+            { type: "scatter3d", mode: "lines", x: [0, a.x], y: [0, a.y], z: [0, a.z], line: { color: "red", width: 8 }, name: "向量a" },
+            { type: "scatter3d", mode: "lines", x: [0, b.x], y: [0, b.y], z: [0, b.z], line: { color: "blue", width: 8 }, name: "向量b" },
+            { type: "scatter3d", mode: "lines", x: [0, c.x], y: [0, c.y], z: [0, c.z], line: { color: "green", width: 8 }, name: "a+b" },
+            { type: "scatter3d", mode: "markers", x: [c.x], y: [c.y], z: [c.z], marker: { size: 10, color: "green" } }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: "向量加法（平行四边形法则）",
+            scene: { xaxis: { title: "x", range: [-4, 4] }, yaxis: { title: "y", range: [-4, 4] }, zaxis: { title: "z", range: [-1, 1] } },
+            margin: { t: 50, b: 20, l: 20, r: 20 }
+        });
+    }
+
+    function showCrossProduct(p) {
+        const angle = p * 2 * Math.PI; // 角度从0→2π
+        const a = { x: 2, y: 0, z: 0 };
+        const b = { x: 2 * Math.cos(angle), y: 2 * Math.sin(angle), z: 0 };
+        const c = { x: 0, y: 0, z: a.x * b.y - a.y * b.x };
+        const trace = [
+            { type: "scatter3d", mode: "lines", x: [0, a.x], y: [0, a.y], z: [0, a.z], line: { color: "red", width: 8 }, name: "向量a" },
+            { type: "scatter3d", mode: "lines", x: [0, b.x], y: [0, b.y], z: [0, b.z], line: { color: "blue", width: 8 }, name: "向量b" },
+            { type: "scatter3d", mode: "lines", x: [0, c.x], y: [0, c.y], z: [0, c.z], line: { color: "green", width: 8 }, name: "a×b" }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: `叉乘：|a×b|=${Math.abs(c.z).toFixed(2)} (平行四边形面积)`,
+            scene: { xaxis: { title: "x", range: [-4, 4] }, yaxis: { title: "y", range: [-4, 4] }, zaxis: { title: "z", range: [-4, 4] } },
+            margin: { t: 50, b: 20, l: 20, r: 20 }
+        });
+    }
+
+    function showPlaneEquation(p) {
+        const a = 2, b = 2, c = 2;
+        const d = -p * 10; // d从0→-10，平面平移
+        const data = [{
+            type: "surface",
+            x: Array.from({ length: 20 }, (_, i) => i - 10),
+            y: Array.from({ length: 20 }, (_, j) => j - 10),
+            z: Array.from({ length: 20 }, (_, i) => Array.from({ length: 20 }, (_, j) => (-a * (i - 10) - b * (j - 10) - d) / c)),
+            colorscale: "Viridis", opacity: 0.8
+        }];
+        Plotly.newPlot("canvas", data, {
+            title: `平面方程：${a}x + ${b}y + ${c}z ${d >= 0 ? "+" : ""}${d} = 0`,
+            scene: { xaxis: { title: "x", range: [-5, 5] }, yaxis: { title: "y", range: [-5, 5] }, zaxis: { title: "z", range: [-5, 5] } },
+            margin: { t: 50, b: 20, l: 20, r: 20 }
+        });
+    }
+
+    function showPartialDeriv(p) {
+        const x0 = 1, y0 = 1;
+        const dx = 4 * (1 - p); // dx从4→0，聚焦点(1,1)
+        let x = [], y = [], z = [];
+        for (let i = x0 - dx; i <= x0 + dx; i += 0.1) {
+            x.push(i);
+            y.push(y0);
+            z.push(i * i + y0 * y0);
+        }
+        const surfX = Array.from({ length: 10 }, (_, i) => i - 2);
+        const surfY = Array.from({ length: 10 }, (_, j) => j - 2);
+        const surfZ = surfX.map(x => surfY.map(y => x*x + y*y));
+        const trace = [
+            { type: "surface", x: surfX, y: surfY, z: surfZ, colorscale: "Viridis", opacity: 0.3, name: "曲面z=x²+y²" },
+            { type: "scatter3d", mode: "lines+markers", x, y, z, line: { color: "red", width: 8 }, marker: { size: 4, color: "red" }, name: "f(x,1)=x²+1" },
+            { type: "scatter3d", mode: "markers", x: [x0], y: [y0], z: [x0 * x0 + y0 * y0], marker: { size: 12, color: "blue" }, name: "点(1,1,2)" }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: `偏导数 f_x(1,1) = ${(2 * x0).toFixed(2)} (x方向变化率)`,
+            scene: { xaxis: { title: "x", range: [-3, 3] }, yaxis: { title: "y", range: [-3, 3] }, zaxis: { title: "z", range: [0, 18] } },
+            margin: { t: 50, b: 20, l: 20, r: 20 }
+        });
+    }
+
+    function showTangentPlane(p) {
+        const x0 = 1, y0 = 1;
+        const z0 = x0 * x0 + y0 * y0;
+        const fx = 2 * x0, fy = 2 * y0;
+        const angle = p * Math.PI / 4; // 旋转角度从0→π/4
+        const rotX = Math.cos(angle), rotY = Math.sin(angle);
+        
+        // 曲面数据
+        const surfX = Array.from({ length: 20 }, (_, i) => i - 5);
+        const surfY = Array.from({ length: 20 }, (_, j) => j - 5);
+        const surfZ = surfX.map(x => surfY.map(y => x**2 + y**2));
+        
+        // 切平面数据
+        const planeX = Array.from({ length: 20 }, (_, i) => i - 5);
+        const planeY = Array.from({ length: 20 }, (_, j) => j - 5);
+        const planeZ = planeX.map(x => planeY.map(y => z0 + fx * (x - x0) + fy * (y - y0)));
+        
+        const data = [
+            { type: "surface", x: surfX, y: surfY, z: surfZ, colorscale: "Viridis", name: "曲面z=x²+y²", opacity: 0.7 },
+            { type: "surface", x: planeX, y: planeY, z: planeZ, colorscale: "Reds", opacity: 0.8, name: "切平面" },
+            { type: "scatter3d", mode: "markers", x: [x0], y: [y0], z: [z0], marker: { size: 12, color: "blue" }, name: "切点(1,1,2)" }
+        ];
+        Plotly.newPlot("canvas", data, {
+            title: "切平面逼近曲面（最佳线性近似）",
+            scene: { xaxis: { title: "x", range: [0, 4] }, yaxis: { title: "y", range: [0, 4] }, zaxis: { title: "z", range: [0, 32] } },
+            margin: { t: 50, b: 20, l: 20, r: 20 }
+        });
+    }
+
+    function showDirectionalDeriv(p) {
+        const angle = p * 2 * Math.PI; // 方向角从0→2π
+        const fx = 2, fy = 2;
+        const lx = Math.cos(angle), ly = Math.sin(angle);
+        const deriv = fx * lx + fy * ly;
+        const gradX = fx, gradY = fy;
+        
+        // 背景曲面
+        const surfX = Array.from({ length: 10 }, (_, i) => i - 1);
+        const surfY = Array.from({ length: 10 }, (_, j) => j - 1);
+        const surfZ = surfX.map(x => surfY.map(y => x*x + y*y));
+        
+        const trace = [
+            { type: "surface", x: surfX, y: surfY, z: surfZ, colorscale: "Viridis", opacity: 0.2, name: "曲面z=x²+y²" },
+            { type: "scatter3d", mode: "lines", x: [1, 1 + gradX], y: [1, 1 + gradY], z: [2, 2 + Math.sqrt(gradX**2+gradY**2)], line: { color: "purple", width: 6, dash: "dash" }, name: "梯度∇f" },
+            { type: "scatter3d", mode: "lines+markers", x: [1, 1 + lx], y: [1, 1 + ly], z: [2, 2 + deriv], line: { color: "red", width: 8 }, marker: { size: 6, color: "red" }, name: "方向向量l" },
+            { type: "scatter3d", mode: "markers", x: [1], y: [1], z: [2], marker: { size: 12, color: "blue" }, name: "点(1,1,2)" }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: `方向导数：∂f/∂l = ${deriv.toFixed(2)} (梯度方向最大)`,
+            scene: { xaxis: { title: "x", range: [0, 4] }, yaxis: { title: "y", range: [0, 4] }, zaxis: { title: "z", range: [0, 8] } },
+            margin: { t: 50, b: 20, l: 20, r: 20 }
+        });
+    }
+
+    function showDoubleIntegral(p) {
+        const n = Math.floor(4 + 80 * p); // 网格数从4→84
+        const a = 0, b = 3, c = 0, d = 3;
+        const dx = (b - a) / n;
+        const dy = (d - c) / n;
+        const surfX = Array.from({ length: 20 }, (_, i) => a + (b-a)*i/19);
+        const surfY = Array.from({ length: 20 }, (_, j) => c + (d-c)*j/19);
+        const surfZ = surfX.map(x => surfY.map(y => x*y));
+        let rectX = [], rectY = [], rectZ = [];
+        for (let i = 0; i < n; i++) {
+            for (let j = 0; j < n; j++) {
+                const xi = a + i * dx;
+                const yj = c + j * dy;
+                rectX.push(xi, xi, xi + dx, xi + dx, xi, xi, xi + dx, xi + dx);
+                rectY.push(yj, yj + dy, yj + dy, yj, yj, yj + dy, yj + dy, yj);
+                rectZ.push(0, 0, 0, 0, xi*yj, xi*yj, xi*yj, xi*yj);
+            }
+        }
+        const trace = [
+            { type: "surface", x: surfX, y: surfY, z: surfZ, colorscale: "Viridis", name: "曲顶z=xy", opacity: 0.8 },
+            { type: "mesh3d", x: rectX, y: rectY, z: rectZ, color: "orange", opacity: 0.6, name: `矩形网格(n=${n}×${n})` }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: `二重积分∬_D xy dσ (矩形数: ${n * n})`,
+            scene: { xaxis: { title: "x", range: [0, 3] }, yaxis: { title: "y", range: [0, 3] }, zaxis: { title: "z", range: [0, 9] } },
+            margin: { t: 50, b: 20, l: 20, r: 20 }
+        });
+    }
+
+    function showTripleIntegral(p) {
+        const n = Math.floor(3 + 12 * p); // 立方体数从3→15
+        const a = 0, b = 2, c = 0, d = 2, e = 0, f = 2;
+        const dx = (b - a) / n;
+        const dy = (d - c) / n;
+        const dz = (f - e) / n;
+        let cubes = [];
+        for (let i = 0; i < n; i++) {
+            for (let j = 0; j < n; j++) {
+                for (let k = 0; k < n; k++) {
+                    const x0 = a + i * dx;
+                    const y0 = c + j * dy;
+                    const z0 = e + k * dz;
+                    cubes.push({
+                        x: [x0, x0 + dx, x0 + dx, x0, x0, x0 + dx, x0 + dx, x0],
+                        y: [y0, y0, y0 + dy, y0 + dy, y0, y0, y0 + dy, y0 + dy],
+                        z: [z0, z0, z0, z0, z0 + dz, z0 + dz, z0 + dz, z0 + dz]
+                    });
+                }
+            }
+        }
+        const trace = cubes.map((cube, idx) => ({
+            type: "mesh3d", x: cube.x, y: cube.y, z: cube.z,
+            color: `rgb(${Math.floor(100+idx*5)}, ${Math.floor(150+idx*3)}, ${Math.floor(200+idx*2)})`, opacity: 0.5
+        }));
+        Plotly.newPlot("canvas", trace, {
+            title: `三重积分：空间区域细分 (立方体数: ${n ** 3})`,
+            scene: { xaxis: { title: "x", range: [0, 2] }, yaxis: { title: "y", range: [0, 2] }, zaxis: { title: "z", range: [0, 2] } },
+            margin: { t: 50, b: 20, l: 20, r: 20 }
+        });
+    }
+
+    function showLineIntegral(p) {
+        const t = p * 4 * Math.PI; // 参数t从0→4π
+        let x = [], y = [], z = [];
+        for (let i = 0; i <= t; i += 0.05) {
+            x.push(Math.cos(i));
+            y.push(Math.sin(i));
+            z.push(i/2);
+        }
+        const trace = [
+            { type: "scatter3d", mode: "lines", x, y, z, line: { color: "red", width: 6 }, name: "螺旋线L" },
+            { type: "scatter3d", mode: "markers", x: [Math.cos(t)], y: [Math.sin(t)], z: [t/2], marker: { size: 12, color: "blue" }, name: `积分终点 (t=${t.toFixed(1)})` }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: "曲线积分：∫_L xdy - ydx (螺旋线做功)",
+            scene: { xaxis: { title: "x", range: [-2, 2] }, yaxis: { title: "y", range: [-2, 2] }, zaxis: { title: "z", range: [0, 7] } },
+            margin: { t: 50, b: 20, l: 20, r: 20 }
+        });
+    }
+
+    function showTaylorSeries(p) {
+        const n = Math.floor(2 + 18 * p); // 项数从2→20
+        let x = [], y_exp = [], y_taylor = [];
+        for (let i = -4; i <= 4; i += 0.01) {
+            x.push(i);
+            y_exp.push(Math.exp(i));
+            let t = 1;
+            for (let k = 1; k <= n; k++) {
+                t += i ** k / factorial(k);
+            }
+            y_taylor.push(t);
+        }
+        const trace = [
+            { x, y: y_exp, line: { color: "red", width: 2 }, name: "e^x" },
+            { x, y: y_taylor, line: { color: "blue", dash: "dash", width: 2 }, name: `泰勒级数(项数=${n})` }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: `e^x 的泰勒级数逼近 (项数=${n})`,
+            xaxis: { title: "x", range: [-4, 4] }, yaxis: { title: "y", range: [0, 55] },
+            margin: { t: 50, b: 40, l: 40, r: 20 }
+        });
+    }
+
+    function showFourierSeries(p) {
+        const n = Math.floor(1 + 20 * p); // 谐波数从1→21
+        let x = [], y_saw = [], y_fourier = [];
+        for (let i = -Math.PI; i <= 3*Math.PI; i += 0.01) {
+            x.push(i);
+            y_saw.push((i % (2*Math.PI))/Math.PI - 1);
+            let f = 0;
+            for (let k = 1; k <= n; k++) {
+                f += 2 * (-1) ** (k + 1) * Math.sin(k * i) / k;
+            }
+            y_fourier.push(f);
+        }
+        const trace = [
+            { x, y: y_saw, line: { color: "red", width: 2 }, name: "锯齿波(周期2π)" },
+            { x, y: y_fourier, line: { color: "blue", dash: "dash", width: 2 }, name: `傅里叶级数(谐波数=${n})` }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: `锯齿波的傅里叶级数展开 (谐波数=${n})`,
+            xaxis: { title: "x", range: [-Math.PI, 3*Math.PI] }, yaxis: { title: "y", range: [-1.5, 1.5] },
+            margin: { t: 50, b: 40, l: 40, r: 20 }
+        });
+    }
+
+    function showConvergence(p) {
+        const N = Math.floor(10 + 200 * p); // 项数从10→210
+        let n = [], s1 = [], s2 = [], s3 = [];
+        let sum1 = 0, sum2 = 0, sum3 = 0;
+        for (let i = 1; i <= N; i++) {
+            n.push(i);
+            sum1 += 1 / i; // 调和级数（发散）
+            sum2 += 1 / (i * i); // p=2（收敛）
+            sum3 += 1 / (i * i * i); // p=3（收敛更快）
+            s1.push(sum1);
+            s2.push(sum2);
+            s3.push(sum3);
+        }
+        const trace = [
+            { x: n, y: s1, line: { color: "red", width: 2 }, name: "调和级数 (p=1, 发散)" },
+            { x: n, y: s2, line: { color: "blue", width: 2 }, name: "p=2 (收敛到π²/6≈1.645)" },
+            { x: n, y: s3, line: { color: "green", width: 2 }, name: "p=3 (收敛更快)" }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: `p级数收敛性对比 (项数=${N})`,
+            xaxis: { title: "项数n", range: [0, N] }, yaxis: { title: "部分和", range: [0, Math.max(sum1, 2)] },
+            margin: { t: 50, b: 40, l: 40, r: 20 }
+        });
+    }
+
+    function showSeparableODE(p) {
+        const x = p * 5; // x从0→5
+        let x_vals = [], y1 = [], y2 = [];
+        for (let i = 0; i <= x; i += 0.01) {
+            x_vals.push(i);
+            y1.push(Math.exp(-i)); // y'=-y 的解
+            y2.push(Math.sqrt(2*i + 1)); // y'=1/y 的解
+        }
+        const trace = [
+            { x: x_vals, y: y1, line: { color: "red", width: 2 }, name: "y=e^(-x) (y'=-y)" },
+            { x: x_vals, y: y2, line: { color: "blue", width: 2 }, name: "y=√(2x+1) (y'=1/y)" },
+            { x: [x], y: [Math.exp(-x)], mode: "markers", marker: { size: 10, color: "red" } },
+            { x: [x], y: [Math.sqrt(2*x + 1)], mode: "markers", marker: { size: 10, color: "blue" } }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: "可分离变量微分方程解",
+            xaxis: { title: "x", range: [0, 5] }, yaxis: { title: "y", range: [0, 4] },
+            margin: { t: 50, b: 40, l: 40, r: 20 }
+        });
+    }
+
+    function showLinearODE(p) {
+        const x = p * 5; // x从0→5
+        let x_vals = [], y = [];
+        // 求解 y' + y = x 的解：y = x - 1 + 2e^(-x)
+        for (let i = 0; i <= x; i += 0.01) {
+            x_vals.push(i);
+            y.push(i - 1 + 2 * Math.exp(-i));
+        }
+        const trace = [
+            { x: x_vals, y: y, line: { color: "purple", width: 2 }, name: "y = x - 1 + 2e^(-x)" },
+            { x: [x], y: [x - 1 + 2 * Math.exp(-x)], mode: "markers", marker: { size: 12, color: "red" }, name: `x=${x.toFixed(2)}` }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: "一阶线性微分方程：y' + y = x",
+            xaxis: { title: "x", range: [0, 5] }, yaxis: { title: "y", range: [-1, 4] },
+            margin: { t: 50, b: 40, l: 40, r: 20 }
+        });
+    }
+function showHarmonicOscillator(p) {
+    // 动画参数p从0→1，映射角频率ω从0→3
+    const ω = p * 3; // 角频率：0 → 3
+    const A = 2;     // 振幅固定为2
+    const t_total = 4; // 时间范围，确保能展示完整的振动周期
+    
+    // 生成时间序列和对应的数据点
+    let t_vals = [], x_vals = [], v_vals = [];
+    for (let i = 0; i <= t_total; i += 0.01) {
+        t_vals.push(i);
+        // 位移：x = A cos(ωt)（ω=0时位移恒为A）
+        x_vals.push(A * (ω === 0 ? 1 : Math.cos(ω * i)));
+        // 速度：v = -Aω sin(ωt)（ω=0时速度恒为0）
+        v_vals.push(ω === 0 ? 0 : -A * ω * Math.sin(ω * i));
+    }
+
+    // 可视化轨迹配置（按需求指定颜色）
+    const trace = [
+        { x: t_vals, y: x_vals, line: { color: "red", width: 3 }, name: "位移 x(t)" },
+        { x: t_vals, y: v_vals, line: { color: "blue", width: 3, dash: "dash" }, name: "速度 v(t)" }
+    ];
+
+    // 绘制图表，标题显示当前角频率
+    Plotly.newPlot("canvas", trace, {
+        title: `简谐振动 y''+ω²y=0 (当前角频率 ω=${ω.toFixed(2)})`,
+        xaxis: { title: "时间 t", range: [0, t_total] },
+        yaxis: { 
+            title: "位移/速度", 
+            range: [-A*3*1.2, A*3*1.2] // 适配ω最大为3时的速度范围
+        },
+        margin: { t: 50, b: 40, l: 40, r: 20 }
+    });
+}
+/*    function showHarmonicOscillator(p) {
+        const t = p * 10; // 时间从0→10
+        const omega = 1;
+        let t_vals = [], y1 = [], y2 = [];
+        for (let i = 0; i <= t; i += 0.01) {
+            t_vals.push(i);
+            y1.push(Math.cos(omega * i)); // 余弦解
+            y2.push(Math.sin(omega * i)); // 正弦解
+        }
+        const trace = [
+            { x: t_vals, y: y1, line: { color: "red", width: 2 }, name: "y=cos(t)" },
+            { x: t_vals, y: y2, line: { color: "blue", width: 2 }, name: "y=sin(t)" },
+            { x: [t], y: [Math.cos(omega * t)], mode: "markers", marker: { size: 10, color: "red" } },
+            { x: [t], y: [Math.sin(omega * t)], mode: "markers", marker: { size: 10, color: "blue" } }
+        ];
+        Plotly.newPlot("canvas", trace, {
+            title: "简谐振动：y'' + y = 0",
+            xaxis: { title: "时间t", range: [0, 10] }, yaxis: { title: "位移y", range: [-1.5, 1.5] },
+            margin: { t: 50, b: 40, l: 40, r: 20 }
+        });
+    }*/
+</script>
+</body>
+</html>
